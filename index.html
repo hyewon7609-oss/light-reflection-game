@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>실시간 빛의 반사 게임</title>
+    <style>
+        body {
+            font-family: 'Malgun Gothic', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f4f7f6;
+            margin: 0;
+            padding: 15px;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        h1 { color: #2c3e50; font-size: 22px; margin: 10px 0; text-align: center; }
+        .description { font-size: 14px; color: #555; margin-bottom: 15px; text-align: center; word-break: keep-all; }
+        
+        .controls {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-width: 400px;
+            background: white;
+            padding: 15px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            margin-bottom: 15px;
+            box-sizing: border-box;
+        }
+        .btn-group {
+            display: flex;
+            gap: 10px;
+            width: 100%;
+            margin-bottom: 15px;
+        }
+        button {
+            flex: 1;
+            padding: 10px;
+            font-size: 15px;
+            font-weight: bold;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        .btn-add { background-color: #3498db; color: white; }
+        .btn-reset { background-color: #e67e22; color: white; }
+        
+        .slider-group { width: 100%; display: flex; flex-direction: column; align-items: center; }
+        .slider-group label { font-weight: bold; color: #e74c3c; margin-bottom: 8px; }
+        input[type=range] { width: 100%; margin: 0; }
+        
+        canvas {
+            background-color: #1a252f;
+            border: 4px solid #34495e;
+            border-radius: 8px;
+            box-shadow: 0 8px 16px rgba(0,0,0,0.2);
+            max-width: 100%;
+            height: auto;
+            touch-action: none;
+        }
+        
+        #message {
+            margin-top: 15px;
+            font-size: 18px;
+            font-weight: bold;
+            color: #2ecc71;
+            min-height: 25px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>🔦 실시간 빛의 반사 실험 🔦</h1>
+    <div class="description">
+        거울을 터치하여 위치를 옮기고, 아래 조절바로 각도를 맞춰 별(⭐)을 맞혀보세요!
+    </div>
+
+    <div class="controls">
+        <div class="slider-group">
+            <label id="sliderLabel">✨ 거울을 먼저 선택해주세요 ✨</label>
+            <input type="range" id="angleSlider" min="0" max="180" value="90" disabled oninput="updateAngle(this.value)">
+        </div>
+        <div class="btn-group" style="margin-top: 15px;">
+            <button class="btn-add" onclick="addMirror()">+ 거울 추가</button>
+            <button class="btn-reset" onclick="initGame()">초기화</button>
+        </div>
+    </div>
+
+    <canvas id="gameCanvas" width="400" height="400"></canvas>
+    <div id="message"></div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const slider = document.getElementById('angleSlider');
+        const sliderLabel = document.getElementById('sliderLabel');
+        const msg = document.getElementById('message');
+
+        const W = canvas.width;
+        const H = canvas.height;
+
+        let mirrors = [];
+        let selectedMirror = null;
+        let isDragging = false;
+        let offsetX = 0; let offsetY = 0;
+
+        // 발사 장치와 목표물
+        const emitter = { x: 30, y: 350, dx: 1, dy: 0 }; // 오른쪽으로 발사
+        const target = { x: 350, y: 50, radius: 20 };
+
+        function initGame() {
+            mirrors = [
+                { x: 120, y: 200, angle: 45, width: 80 },
+                { x: 280, y: 250, angle: 130, width: 80 }
+            ];
+            selectMirror(mirrors[0]);
+            msg.innerText = "";
+            render();
+        }
+
+        function addMirror() {
+            const newMirror = { x: 200, y: 200, angle: 90, width: 80 };
+            mirrors.push(newMirror);
+            selectMirror(newMirror);
+            render();
+        }
+
+        function selectMirror(mirror) {
+            selectedMirror = mirror;
+            if (mirror) {
+                slider.disabled = false;
+                slider.value = mirror.angle;
+                sliderLabel.innerText = "🔄 선택한 거울 각도 조절 🔄";
+                sliderLabel.style.color = "#3498db";
+            }
+        }
+
+        function updateAngle(val) {
+            if (selectedMirror) {
+                selectedMirror.angle = parseInt(val);
+                render();
+            }
+        }
+
+        // 터치 및 마우스 좌표 구하기
+        function getPos(e) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            let clientX = e.clientX;
+            let clientY = e.clientY;
+            if(e.touches && e.touches.length > 0) {
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+            }
+            return {
+                x: (clientX - rect.left) * scaleX,
+                y: (clientY - rect.top) * scaleY
+            };
+        }
+
+        function onPointerDown(e) {
+            const pos = getPos(e);
+            let hit = null;
+            // 역순으로 검사하여 가장 위에 있는 거울 선택
+            for (let i = mirrors.length - 1; i >= 0; i--) {
+                const m = mirrors[i];
+                if (Math.hypot(m.x - pos.x, m.y - pos.y) < 40) {
+                    hit = m;
+                    break;
+                }
+            }
+            if (hit) {
+                selectMirror(hit);
+                isDragging = true;
+                offsetX = hit.x - pos.x;
+                offsetY = hit.y - pos.y;
+            } else {
+                selectedMirror = null;
+                slider.disabled = true;
+                sliderLabel.innerText = "✨ 거울을 터치해서 선택하세요 ✨";
+                sliderLabel.style.color = "#e74c3c";
+            }
+            render();
+        }
+
+        function onPointerMove(e) {
+            if (isDragging && selectedMirror) {
+                const pos = getPos(e);
+                selectedMirror.x = Math.max(20, Math.min(W - 20, pos.x + offsetX));
+                selectedMirror.y = Math.max(20, Math.min(H - 20, pos.y + offsetY));
+                render();
+            }
+        }
+
+        function onPointerUp() { isDragging = false; }
+
+        canvas.addEventListener('mousedown', onPointerDown);
+        canvas.addEventListener('mousemove', onPointerMove);
+        window.addEventListener('mouseup', onPointerUp);
+        
+        canvas.addEventListener('touchstart', (e) => { e.preventDefault(); onPointerDown(e); }, {passive: false});
+        canvas.addEventListener('touchmove', (e) => { e.preventDefault(); onPointerMove(e); }, {passive: false});
+        window.addEventListener('touchend', onPointerUp);
+
+        // 선분 교차 판정 수식
+        function getIntersection(ray, p1, p2) {
+            const v1 = ray.o;
+            const v2 = { x: ray.o.x + ray.d.x, y: ray.o.y + ray.d.y };
+            const v3 = p1; const v4 = p2;
+            const den = (v1.x - v2.x)*(v3.y - v4.y) - (v1.y - v2.y)*(v3.x - v4.x);
+            if (den === 0) return null;
+
+            const t = ((v1.x - v3.x)*(v3.y - v4.y) - (v1.y - v3.y)*(v3.x - v4.x)) / den;
+            const u = -((v1.x - v2.x)*(v1.y - v3.y) - (v1.y - v2.y)*(v1.x - v3.x)) / den;
+
+            if (t > 0.001 && u >= 0 && u <= 1) {
+                return { x: v1.x + t * (v2.x - v1.x), y: v1.y + t * (v2.y - v1.y), t: t };
+            }
+            return null;
+        }
+
+        function render() {
+            ctx.clearRect(0, 0, W, H);
+
+            // 목표물(별) 그리기
+            ctx.fillStyle = '#f1c40f';
+            ctx.beginPath();
+            ctx.arc(target.x, target.y, target.radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#1a252f';
+            ctx.font = '24px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('⭐', target.x, target.y);
+
+            // 레이저 발사기 그리기
+            ctx.fillStyle = '#e74c3c';
+            ctx.fillRect(emitter.x - 15, emitter.y - 15, 30, 30);
+            ctx.fillStyle = 'white';
+            ctx.font = '16px Arial';
+            ctx.fillText('발사', emitter.x, emitter.y);
+
+            // 거울 그리기
+            for (let m of mirrors) {
+                const rad = m.angle * Math.PI / 180;
+                const hW = m.width / 2;
+                const p1 = { x: m.x - Math.cos(rad)*hW, y: m.y - Math.sin(rad)*hW };
+                const p2 = { x: m.x + Math.cos(rad)*hW, y: m.y + Math.sin(rad)*hW };
+
+                ctx.lineWidth = 6;
+                ctx.strokeStyle = m === selectedMirror ? '#3498db' : '#bdc3c7';
+                ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+                
+                // 거울 손잡이 중심점
+                ctx.fillStyle = m === selectedMirror ? '#3498db' : '#7f8c8d';
+                ctx.beginPath(); ctx.arc(m.x, m.y, 8, 0, Math.PI*2); ctx.fill();
+            }
+
+            // 실시간 레이저 계산
+            let points = [{ x: emitter.x, y: emitter.y }];
+            let ray = { o: { x: emitter.x, y: emitter.y }, d: { x: emitter.dx, y: emitter.dy } };
+            let isHit = false;
+
+            const walls = [
+                [{x:0, y:0}, {x:W, y:0}], [{x:W, y:0}, {x:W, y:H}],
+                [{x:W, y:H}, {x:0, y:H}], [{x:0, y:H}, {x:0, y:0}]
+            ];
+
+            for (let i = 0; i < 20; i++) {
+                let closest = null;
+                let minDist = Infinity;
+                let hitNormal = null;
+
+                // 거울 충돌 검사
+                for (let m of mirrors) {
+                    const rad = m.angle * Math.PI / 180;
+                    const hW = m.width / 2;
+                    const p1 = { x: m.x - Math.cos(rad)*hW, y: m.y - Math.sin(rad)*hW };
+                    const p2 = { x: m.x + Math.cos(rad)*hW, y: m.y + Math.sin(rad)*hW };
+                    
+                    const inter = getIntersection(ray, p1, p2);
+                    if (inter && inter.t < minDist) {
+                        minDist = inter.t;
+                        closest = inter;
+                        hitNormal = { x: -Math.sin(rad), y: Math.cos(rad) }; // 거울 수직 벡터(법선)
+                    }
+                }
+
+                // 벽 충돌 검사
+                for (let w of walls) {
+                    const inter = getIntersection(ray, w[0], w[1]);
+                    if (inter && inter.t < minDist) {
+                        minDist = inter.t;
+                        closest = inter;
+                        hitNormal = null; 
+                    }
+                }
+
+                // 목표물(별) 충돌 검사 (원과 광선의 교차)
+                let targetHitDist = Infinity;
+                const V = { x: ray.o.x - target.x, y: ray.o.y - target.y };
+                const b = 2 * (V.x * ray.d.x + V.y * ray.d.y);
+                const c = (V.x * V.x + V.y * V.y) - target.radius * target.radius;
+                const disc = b * b - 4 * c;
+                if (disc >= 0) {
+                    const tHit = (-b - Math.sqrt(disc)) / 2;
+                    if (tHit > 0.001) targetHitDist = tHit;
+                }
+
+                if (targetHitDist < minDist) {
+                    isHit = true;
+                    points.push({ x: ray.o.x + ray.d.x * targetHitDist, y: ray.o.y + ray.d.y * targetHitDist });
+                    break;
+                }
+
+                if (closest) {
+                    points.push(closest);
+                    if (!hitNormal) break; // 벽에 부딪히면 정지
+                    
+                    // 반사 법칙 계산 (입사각 = 반사각)
+                    const dot = ray.d.x * hitNormal.x + ray.d.y * hitNormal.y;
+                    ray.d.x = ray.d.x - 2 * dot * hitNormal.x;
+                    ray.d.y = ray.d.y - 2 * dot * hitNormal.y;
+                    ray.o = { x: closest.x, y: closest.y };
+                } else break;
+            }
+
+            // 레이저 광선 그리기
+            ctx.strokeStyle = '#e74c3c';
+            ctx.lineWidth = 4;
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            ctx.moveTo(points[0].x, points[0].y);
+            for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+            ctx.stroke();
+
+            // 목표물 도달 시 반짝임 효과와 메시지
+            if (isHit) {
+                ctx.fillStyle = 'rgba(241, 196, 15, 0.5)';
+                ctx.beginPath(); ctx.arc(target.x, target.y, 30, 0, Math.PI * 2); ctx.fill();
+                msg.innerText = "🎉 대성공! 빛이 별에 도달했습니다! 🎉";
+            } else {
+                msg.innerText = "";
+            }
+        }
+
+        initGame();
+    </script>
+</body>
+</html>
